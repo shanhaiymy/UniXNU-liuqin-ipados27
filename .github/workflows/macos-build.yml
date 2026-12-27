@@ -99,6 +99,15 @@ jobs:
             git -C drivers/AdrenoMetal apply "$patch"
           done
 
+      - name: Apply GopFramebuffer upstream and liuqin DPU 8.1 patches
+        working-directory: UniXNU
+        run: |
+          shopt -s nullglob
+          for patch in "$GITHUB_WORKSPACE/device/patches/gop/"*.patch; do
+            echo "Applying GopFramebuffer $(basename "$patch")"
+            git -C drivers/GopFramebuffer apply "$patch"
+          done
+
       - name: Check out UniXNU/uefi-sheng
         if: ${{ inputs.steps == 'full' || inputs.steps == '' }}
         uses: actions/checkout@v4

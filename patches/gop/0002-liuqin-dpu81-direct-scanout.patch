@@ -1,0 +1,117 @@
+diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
+index 2f3f762..fae7076 100644
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -1113,8 +1113,11 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+         const unsigned count=mlSlotCount();
+         if(entry<0 || entry>=int(count))return nullptr;
+         const DirectSlot *pool=mlSlotPoolConst();
+-        if(!ml && !directBoot && mdp && pool[entry].iova && mdp[(kVig[0]+0x14)/4]==pool[entry].iova)
+-            return "VIG0 active IOVA scans the page";
++        if(!ml && !directBoot && mdp && pool[entry].iova) {
++            for(unsigned k=0;k<liuqinPipeCount;++k)
++                if(mdp[(liuqinPipes[k]+0x14)/4]==pool[entry].iova+liuqinPipeDeltas[k])
++                    return "liuqin active pipe scans the page";
++        }
+         if(entry==shownSlot)return "shownSlot scans the page";
+         if(entry==pendingSlot)return "pendingSlot armed for latch";
+         if(entry==stagedSlot)return "stagedSlot pre-staged for flip";
+@@ -1217,6 +1220,10 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+         }
+     }
+     static constexpr uint32_t kVig[2]={0x4000,0x6000},kCtlFlush=0x15018,kBootIova=0xb8000000U,kBootStride=0x2fa0;
++    // liuqin DPU 8.1: ABL can leave different VIG/DMA pipes scanning the splash. Keep
++    // the live pipe offsets, stride, CTL and flush bits instead of assuming DPU 9.2.
++    uint32_t liuqinPipes[4]={0,0,0,0},liuqinPipeDeltas[4]={0,0,0,0},liuqinPipeCount=0;
++    uint32_t liuqinCtlFlush=kCtlFlush,liuqinFlushMask=0,liuqinBootIova=kBootIova,liuqinBootStride=kBootStride;
+     static void fenceWakeCallback(void *ctx) {
+         auto *d=static_cast<NativeLegacyDisplay *>(ctx);
+         if(d && d->fenceWakeSource)d->fenceWakeSource->interruptOccurred(nullptr,nullptr,0);
+@@ -1306,6 +1313,42 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+             publishOneLayer();removeProperty("IOMFBDisableFlip");return;
+         }
+         mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());
++        PE_Video bootVideo={};
++        uint32_t bootIova=kBootIova,bootStride=kBootStride;
++        if(!PE_current_console(&bootVideo) && bootVideo.v_baseAddr && bootVideo.v_baseAddr<=0xffffffffull &&
++           bootVideo.v_rowBytes && bootVideo.v_rowBytes<=0xffffull) {
++            bootIova=uint32_t(bootVideo.v_baseAddr);
++            bootStride=uint32_t(bootVideo.v_rowBytes);
++        }
++        static constexpr uint32_t kCandPipes[8]={0x4000,0x6000,0x8000,0xa000,0x24000,0x26000,0x28000,0x2a000};
++        static constexpr uint32_t kCandBits[8]={1u<<0,1u<<1,1u<<2,1u<<18,1u<<11,1u<<12,1u<<24,1u<<25};
++        liuqinPipeCount=0;liuqinFlushMask=0;
++        for(unsigned k=0;k<8 && liuqinPipeCount<4;++k) {
++            const uint32_t pipe=kCandPipes[k];
++            const uint32_t srcSize=mdp[pipe/4];
++            const uint32_t src0=mdp[(pipe+0x14)/4];
++            const uint32_t stride0=mdp[(pipe+0x24)/4]&0xffffu;
++            if(srcSize && stride0==bootStride && src0>=bootIova && src0<bootIova+bootStride) {
++                liuqinPipes[liuqinPipeCount]=pipe;
++                liuqinPipeDeltas[liuqinPipeCount]=src0-bootIova;
++                liuqinFlushMask|=kCandBits[k];
++                ++liuqinPipeCount;
++            }
++        }
++        liuqinCtlFlush=kCtlFlush;
++        for(unsigned c=0;c<4;++c) {
++            const uint32_t ctl=0x15000u+c*0x1000u;
++            if(mdp[(ctl+0xf4u)/4]){liuqinCtlFlush=ctl+0x18u;break;}
++        }
++        if(!liuqinPipeCount || !liuqinFlushMask) {
++            IOLog("dpu-scanout: no active pipe matched boot=0x%x stride=%u; staying on copy path\n",bootIova,bootStride);
++            loop->removeEventSource(latchTimer);loop->removeEventSource(fenceTimer);
++            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
++            publishOneLayer();removeProperty("IOMFBDisableFlip");return;
++        }
++        liuqinBootIova=bootIova;liuqinBootStride=bootStride;
++        IOLog("dpu-scanout: active pipes=%u mask=0x%x ctl=0x%x boot=0x%x/%u\n",
++              liuqinPipeCount,liuqinFlushMask,liuqinCtlFlush,liuqinBootIova,liuqinBootStride);
+         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
+         if(ops) {
+             uint32_t w=0,h=0;getDisplayDimensions(&w,&h);
+@@ -1507,9 +1550,13 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+             // Never scan out compressed UBWC pixels on the linear fallback register path.
+             return;
+         }
+-        for(uint32_t vig:kVig){mdp[(vig+0x14)/4]=iova;mdp[(vig+0x24)/4]=effStride&0xffff;}
++        for(unsigned k=0;k<liuqinPipeCount;++k) {
++            const uint32_t pipe=liuqinPipes[k];
++            mdp[(pipe+0x14)/4]=iova+liuqinPipeDeltas[k];
++            mdp[(pipe+0x24)/4]=effStride&0xffff;
++        }
+         __asm__ volatile("dsb sy" ::: "memory");
+-        mdp[kCtlFlush/4]=0x3;
++        mdp[liuqinCtlFlush/4]=liuqinFlushMask;
+         __asm__ volatile("dsb sy" ::: "memory");
+         if(gopHwVblank && &sheng_dpu_vblank_arm)sheng_dpu_vblank_arm(true);
+     }
+@@ -2197,7 +2244,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+         const uint64_t latchNow=mach_absolute_time();
+         uint64_t ns=0;absolutetime_to_nanoseconds(latchNow-latchStart,&ns);
+         const bool late=ns>=50000000ull;
+-        const uint32_t flush=mdp?mdp[kCtlFlush/4]:0u;
++        const uint32_t flush=mdp?mdp[liuqinCtlFlush/4]:0u;
+         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
+         bool counterPending=false;
+         if(ml && ml->pendingHasCounter && nativeDpuBackendHasV2(ops) && ops->frameCounter) {
+@@ -2218,7 +2265,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+                 uint64_t backendConfirm=0;
+                 pending=!ops->pollLatched(ops->context,&backendConfirm) || counterPending;
+             } else if(!counterPending) {
+-                pending=(flush&0x3)!=0;
++                pending=(flush&liuqinFlushMask)!=0;
+             }
+         }
+         gpuTraceEvent(GpuTraceDisplayLatch,0,traceId(latchRequest),flush,ns,shownSlot,pendingSlot);
+@@ -2388,8 +2435,8 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+         if(latchTimer)latchTimer->cancelTimeout();
+         vsyncPllAnchor=0;
+         if(phase1)lastConfirmedLatchUs=0;
+-        uint32_t bootIova=kBootIova;
+-        uint32_t bootStride=kBootStride;
++        uint32_t bootIova=liuqinBootIova;
++        uint32_t bootStride=liuqinBootStride;
+         if(bootMapping) {
+             const uint64_t bootPa=bootMapping->getPhysicalAddress();
+             if(bootPa && bootPa<=0xffffffffull)bootIova=uint32_t(bootPa);
