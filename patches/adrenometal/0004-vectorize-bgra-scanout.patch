@@ -58,7 +58,7 @@ index 8c64a98..0b30ae5 100644
      Source sources_[kSources] = {};
      uint64_t uses_ = 0;
 diff --git a/shaders/scanout_convert.ll b/shaders/scanout_convert.ll
-index 010993b..29cf061 100644
+index 010993b..0d2593e 100644
 --- a/shaders/scanout_convert.ll
 +++ b/shaders/scanout_convert.ll
 @@ -106,10 +106,55 @@ done:
@@ -97,13 +97,13 @@ index 010993b..29cf061 100644
 +  %xo = shl i64 %x64, 2
 +  %si = add i64 %srow, %xo
 +  %sp = getelementptr inbounds i32, ptr addrspace(1) %src, i64 %si
-+  %v = load <4 x i32>, ptr addrspace(1) %sp, align 4
++  %v = load <4 x i32>, ptr addrspace(1) %sp, align 16
 +  %px = or <4 x i32> %v, <i32 -16777216, i32 -16777216, i32 -16777216, i32 -16777216>
 +  %ds64 = zext i32 %ds to i64
 +  %drow = mul i64 %y64, %ds64
 +  %di = add i64 %drow, %xo
 +  %dp = getelementptr inbounds i32, ptr addrspace(1) %dst, i64 %di
-+  store <4 x i32> %px, ptr addrspace(1) %dp, align 4
++  store <4 x i32> %px, ptr addrspace(1) %dp, align 16
 +  br label %done
 +
 +done:
