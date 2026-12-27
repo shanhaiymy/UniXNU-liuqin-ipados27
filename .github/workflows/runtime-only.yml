@@ -1,0 +1,155 @@
+name: Runtime-only scanout build
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "GitHub-hosted macOS runner"
+        required: false
+        default: "macos-26-intel"
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-15-intel
+          - macos-15
+          - macos-26
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  runtime:
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 180
+    steps:
+      - name: Select newest Xcode 26 SDK
+        run: |
+          if ls -d /Applications/Xcode_26*.app >/dev/null 2>&1; then
+            XCODE_DIR=$(ls -d /Applications/Xcode_26*.app/Contents/Developer | sort -V | tail -1)
+          else
+            XCODE_DIR=$(xcode-select -p)
+          fi
+          echo "DEVELOPER_DIR=$XCODE_DIR" >> "$GITHUB_ENV"
+          echo "Using DEVELOPER_DIR=$XCODE_DIR"
+          DEVELOPER_DIR="$XCODE_DIR" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DIR" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Check out UniXNU-liuqin (device repo)
+        uses: actions/checkout@v4
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out UniXNU/UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: 8542980d02b4d2cc5c32ee3542de1760b2562aac
+          submodules: recursive
+          path: UniXNU
+          persist-credentials: false
+
+      - name: Apply device patches
+        working-directory: UniXNU
+        run: |
+          shopt -s nullglob
+          for patch in ../device/patches/unixnu/*.patch; do
+            echo "Applying $(basename "$patch")"
+            git apply "$patch"
+          done
+          for patch in "$GITHUB_WORKSPACE/device/patches/adrenometal/"*.patch; do
+            echo "Applying AdrenoMetal $(basename "$patch")"
+            git -C drivers/AdrenoMetal apply "$patch"
+          done
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install compiler tools
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/micromamba.tar.bz2" https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-1/micromamba-osx-64.tar.bz2
+          tar -xjf "$RUNNER_TEMP/micromamba.tar.bz2" -C "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/bin/micromamba"
+          "$RUNNER_TEMP/bin/micromamba" create -y -p "$RUNNER_TEMP/llvm-env" -c conda-forge --override-channels llvm-tools=23.1.7 glslang shaderc spirv-tools
+          echo "$RUNNER_TEMP/llvm-env/bin" >> "$GITHUB_PATH"
+
+      - name: Install Rust 1.98.0 + rust-src
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          rustup run 1.98.0 rustc --version
+
+      - name: Download base runtime inputs
+        run: |
+          curl -fL -o base-gpuaddon.bin https://github.com/shanhaiymy/UniXNU-liuqin-ipados27-ci/releases/download/runtime-base-v1/kernel.macho.gpuaddon
+          curl -fL -o base-trustcache.bin https://github.com/shanhaiymy/UniXNU-liuqin-ipados27-ci/releases/download/runtime-base-v1/kernel.macho.trustcache
+          ls -lh base-gpuaddon.bin base-trustcache.bin
+
+      - name: Prepare Turnip and Vulkan headers
+        run: |
+          python3 - <<'PY'
+          import pathlib, struct, zlib
+          blob = pathlib.Path('base-gpuaddon.bin').read_bytes()
+          assert blob[:8] == b'NGPUADD2'
+          count = struct.unpack_from('<I', blob, 8)[0]
+          at = 24
+          target = pathlib.Path('UniXNU/build/mesa-tu-ios27/src/freedreno/vulkan/libvulkan_freedreno.dylib')
+          target.parent.mkdir(parents=True, exist_ok=True)
+          for _ in range(count):
+              plen, mode, size, packed = struct.unpack_from('<IIQQ', blob, at); at += 24
+              name = blob[at:at + plen - 1].decode(); at += (plen + 7) & ~7
+              body = zlib.decompress(blob[at:at + packed]); at += (packed + 7) & ~7
+              if name.endswith('/libvulkan_freedreno.dylib'):
+                  target.write_bytes(body)
+                  print('extracted', name, len(body))
+                  break
+          assert target.is_file()
+          PY
+          git init UniXNU/.cache/vulkan-headers
+          git -C UniXNU/.cache/vulkan-headers remote add origin https://github.com/KhronosGroup/Vulkan-Headers.git
+          git -C UniXNU/.cache/vulkan-headers fetch --depth 1 origin 6802bb4733b63ed5efd3adb308a6c885ef180ea1
+          git -C UniXNU/.cache/vulkan-headers checkout FETCH_HEAD
+          mkdir -p UniXNU/.cache/mesa-work/include
+          cp -R UniXNU/.cache/vulkan-headers/include/vulkan UniXNU/.cache/mesa-work/include/
+
+      - name: Fetch pinned metal2vulkan translator
+        run: |
+          REPO=$(python3 -c "import json; print(json.load(open('UniXNU/scripts/data/gpu-metal-vulkan-inputs.json'))['translator']['repository'])")
+          COMMIT=$(python3 -c "import json; print(json.load(open('UniXNU/scripts/data/gpu-metal-vulkan-inputs.json'))['translator']['commit'])")
+          git init UniXNU/.cache/gpu-reference/metal2vulkan
+          git -C UniXNU/.cache/gpu-reference/metal2vulkan remote add origin "$REPO"
+          git -C UniXNU/.cache/gpu-reference/metal2vulkan fetch --depth 1 origin "$COMMIT"
+          git -C UniXNU/.cache/gpu-reference/metal2vulkan checkout FETCH_HEAD
+
+      - name: Build NativeAdrenoMetal scanout plugin
+        working-directory: UniXNU
+        run: python3 scripts/build-adreno-metal-plugin.py --target ios27 --no-replay
+
+      - name: Repack gpuaddon and append trust hash
+        run: |
+          python3 UniXNU/scripts/addon-add-dir.py base-gpuaddon.bin gpuaddon-new.bin addons/NativeAdrenoMetal.bundle UniXNU/build/adreno-metal-plugin27/NativeAdrenoMetal.bundle
+          CDHASH=$(python3 -c "import json; print(json.load(open('UniXNU/build/adreno-metal-plugin27/trust.json'))['cdhash'])")
+          python3 UniXNU/scripts/trust-append-module.py base-trustcache.bin trustcache-new.bin "$CDHASH"
+          ls -lh gpuaddon-new.bin trustcache-new.bin
+          cat UniXNU/build/adreno-metal-plugin27/trust.json
+
+      - name: Upload runtime-only result
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-scanout-v1
+          path: |
+            gpuaddon-new.bin
+            trustcache-new.bin
+            UniXNU/build/adreno-metal-plugin27/trust.json
+            UniXNU/build/adreno-metal-plugin27/NativeAdrenoMetal.bundle/gpu-build.json
+          if-no-files-found: error
+          retention-days: 7
