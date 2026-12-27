@@ -25,6 +25,11 @@ jobs:
   runtime:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 180
+    env:
+      UNIXNU_DEVICE: ${{ github.workspace }}/device
+      CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
+      CARGO_HTTP_MULTIPLEXING: "false"
+      CARGO_NET_RETRY: "10"
     steps:
       - name: Select newest Xcode 26 SDK
         run: |
@@ -130,9 +135,37 @@ jobs:
           git -C UniXNU/.cache/gpu-reference/metal2vulkan fetch --depth 1 origin "$COMMIT"
           git -C UniXNU/.cache/gpu-reference/metal2vulkan checkout FETCH_HEAD
 
+      - name: Restore cached Metal bridge
+        id: bridge-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            UniXNU/build/adreno-metal-bridge/ios27
+            UniXNU/build/turnip-smoke
+          key: m2v-bridge-v1-${{ hashFiles('device/patches/adrenometal/*.patch', 'device/patches/metal2vulkan-ios-read-pages.patch') }}
+          restore-keys: |
+            m2v-bridge-v1-
+
+      - name: Build Rust Metal bridge
+        working-directory: UniXNU
+        run: python3 scripts/build-adreno-metal-bridge.py --target ios27 --reuse-current
+
+      - name: Save Rust Metal bridge cache
+        if: steps.bridge-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            UniXNU/build/adreno-metal-bridge/ios27
+            UniXNU/build/turnip-smoke
+          key: m2v-bridge-v1-${{ hashFiles('device/patches/adrenometal/*.patch', 'device/patches/metal2vulkan-ios-read-pages.patch') }}
+
       - name: Build NativeAdrenoMetal scanout plugin
         working-directory: UniXNU
-        run: python3 scripts/build-adreno-metal-plugin.py --target ios27 --no-replay
+        run: python3 scripts/build-adreno-metal-plugin.py --target ios27 --no-replay --reuse-bridge
 
       - name: Repack gpuaddon and append trust hash
         run: |
