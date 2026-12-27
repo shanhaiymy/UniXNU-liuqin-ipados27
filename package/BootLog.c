@@ -60,6 +60,13 @@ extern volatile uint32_t native_legacy_gpu_fallbacks __attribute__((weak_import)
 extern volatile uint32_t native_legacy_gpu_last_status __attribute__((weak_import));
 extern volatile uint32_t native_legacy_formats[10] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_direct[14] __attribute__((weak_import));
+extern unsigned native_legacy_prepare_report(char *, unsigned) __attribute__((weak_import));
+extern volatile uint64_t native_gop_wait_stats[7] __attribute__((weak_import));
+extern volatile uint32_t native_gop_wait_reasons[4] __attribute__((weak_import));
+extern volatile uint64_t native_gop_gpu_offers __attribute__((weak_import));
+extern volatile uint64_t native_gop_gpu_completions __attribute__((weak_import));
+extern volatile uint64_t native_gop_gpu_failures __attribute__((weak_import));
+extern volatile uint64_t native_gop_gpu_abandoned __attribute__((weak_import));
 extern volatile uint64_t native_legacy_copy_n __attribute__((weak_import));
 extern volatile uint64_t native_legacy_copy_last __attribute__((weak_import));
 extern volatile uint64_t native_legacy_copy_max __attribute__((weak_import));
@@ -323,6 +330,34 @@ static size_t compose_slot(char *out, size_t cap, uint32_t slot, unsigned now, c
                  &native_legacy_formats ? native_legacy_formats[7] : 0u,
                  &native_legacy_formats ? native_legacy_formats[8] : 0u,
                  &native_legacy_formats ? native_legacy_formats[9] : 0u);
+        at = put_line(out, at, cap, row);
+    }
+
+    if (&native_legacy_prepare_report) {
+        char report[320];
+        report[0] = 0;
+        native_legacy_prepare_report(report, sizeof(report));
+        report[sizeof(report) - 1] = 0;
+        if (report[0]) { at = put_line(out, at, cap, "[vsync]"); at = put_line(out, at, cap, report); }
+    }
+    if (&native_gop_wait_stats) {
+        const uint64_t ns = native_gop_wait_stats[3];
+        snprintf(row, sizeof row,
+                 "[presenter] offers=%llu comp=%llu fail=%llu aband=%llu waits=%llu timeout=%llu req=%llums last=%lluus min=%lluus max=%lluus reasons=%llu/%llu/%llu/%llu",
+                 (unsigned long long)(&native_gop_gpu_offers ? native_gop_gpu_offers : 0ULL),
+                 (unsigned long long)(&native_gop_gpu_completions ? native_gop_gpu_completions : 0ULL),
+                 (unsigned long long)(&native_gop_gpu_failures ? native_gop_gpu_failures : 0ULL),
+                 (unsigned long long)(&native_gop_gpu_abandoned ? native_gop_gpu_abandoned : 0ULL),
+                 (unsigned long long)native_gop_wait_stats[0],
+                 (unsigned long long)native_gop_wait_stats[1],
+                 (unsigned long long)native_gop_wait_stats[2],
+                 (unsigned long long)(ns / 1000),
+                 (unsigned long long)(native_gop_wait_stats[4] / 1000),
+                 (unsigned long long)(native_gop_wait_stats[5] / 1000),
+                 (unsigned long long)(&native_gop_wait_reasons ? native_gop_wait_reasons[0] : 0u),
+                 (unsigned long long)(&native_gop_wait_reasons ? native_gop_wait_reasons[1] : 0u),
+                 (unsigned long long)(&native_gop_wait_reasons ? native_gop_wait_reasons[2] : 0u),
+                 (unsigned long long)(&native_gop_wait_reasons ? native_gop_wait_reasons[3] : 0u));
         at = put_line(out, at, cap, row);
     }
 
