@@ -540,6 +540,48 @@ extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_su
 extern "C" __attribute__((weak, visibility("hidden"))) IOReturn qcom_dsi_backlight_set_level(int32_t) {return kIOReturnUnsupported;}
 extern "C" __attribute__((weak, visibility("hidden"))) IOReturn qcom_dsi_backlight_set_nits(int32_t) {return kIOReturnUnsupported;}
 extern "C" __attribute__((weak, visibility("hidden"))) IOReturn sheng_backlight_set_level(int32_t) {return kIOReturnUnsupported;}
+// Optional Adreno/DPU scanout hooks from newer GopFramebuffer builds default to no UBWC or fence integration.
+struct NativeAdrenoSurfaceFenceInfo;
+extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_register_display_wake(void (*)(void *), void *) {}
+extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_arm_display_watch(uint32_t, uint32_t, uint32_t, bool) {}
+extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_disarm_display_watch(void) {}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_adreno_both_rings_fences(uint32_t *r0_sub, uint32_t *r0_hw, uint32_t *r1_sub, uint32_t *r1_hw) {
+    if (r0_sub) *r0_sub = 0;
+    if (r0_hw) *r0_hw = 0;
+    if (r1_sub) *r1_sub = 0;
+    if (r1_hw) *r1_hw = 0;
+    return false;
+}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_adreno_surface_fence(uint64_t, uint64_t, uint64_t, NativeAdrenoSurfaceFenceInfo *) {return false;}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_adreno_ring_done_lockfree(uint32_t ring_done[2], uint32_t *recovery_epoch) {
+    if (ring_done) {ring_done[0] = 0; ring_done[1] = 0;}
+    if (recovery_epoch) *recovery_epoch = 0;
+    return false;
+}
+extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_scanout_released(void) {}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_ubwc_ready(void) {return false;}
+extern "C" __attribute__((weak, visibility("hidden"))) void native_dpu_set_scanout_slot(unsigned, uint64_t) {}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_retain_ubwc_companion(uint64_t, IOMemoryDescriptor **out_comp, uint32_t *out_total_bytes, uint32_t *out_pixel_offset, uint32_t *out_pixel_pitch, uint32_t *out_flag_pitch) {
+    if (out_comp) *out_comp = nullptr;
+    if (out_total_bytes) *out_total_bytes = 0;
+    if (out_pixel_offset) *out_pixel_offset = 0;
+    if (out_pixel_pitch) *out_pixel_pitch = 0;
+    if (out_flag_pitch) *out_flag_pitch = 0;
+    return false;
+}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_query_ubwc_surface(uint64_t, uint32_t *out_total_bytes, uint32_t *out_pixel_offset, uint32_t *out_pixel_pitch, uint32_t *out_flag_pitch) {
+    if (out_total_bytes) *out_total_bytes = 0;
+    if (out_pixel_offset) *out_pixel_offset = 0;
+    if (out_pixel_pitch) *out_pixel_pitch = 0;
+    if (out_flag_pitch) *out_flag_pitch = 0;
+    return false;
+}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_ubwc_companion_matches(uint64_t, const IOMemoryDescriptor *, bool) {return false;}
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_offset(OSObject *, uint32_t) {return 0;}
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_height(OSObject *, uint32_t) {return 0;}
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_element(OSObject *, uint32_t) {return 0;}
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_size(OSObject *, uint32_t) {return 0;}
+extern "C" __attribute__((weak, visibility("hidden"))) OSObject *native_legacy_surface_copy_value(OSObject *, const char *, uint32_t *) {return nullptr;}
 static IOLock *gLiuqinGccLock = nullptr, *gLiuqinSmmuLock = nullptr;
 static IOLock *liuqinGetLock(IOLock **slot) {
     IOLock *lock = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
