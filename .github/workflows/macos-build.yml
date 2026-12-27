@@ -203,8 +203,15 @@ jobs:
           # 105.79 GiB, so the seed is rebuilt at 80 GiB with a fresh cache key.
           key: liuqin-data-seed-v3-80g-24A446
 
+      - name: Stage Data volume UUID for kernel-only build
+        if: ${{ inputs.steps == 'kernel' }}
+        run: |
+          mkdir -p UniXNU/build
+          cp $GITHUB_WORKSPACE/device/prelink/liuqin-data.dbr.json UniXNU/build/liuqin-data.dbr.json
+
       - name: Prepare Data seed (--skip-setup)
         id: data
+        if: ${{ inputs.steps == 'full' || inputs.steps == '' }}
         working-directory: UniXNU
         run: |
           if [ ! -f build/liuqin-data.dbr ]; then
@@ -396,6 +403,17 @@ jobs:
             UniXNU/out/liuqin/*/*/payload/payload.json
             UniXNU/out/liuqin/*/*/kernel/kernel.json
             UniXNU/build/liuqin-data.dbr.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload kernel-only artifact
+        if: always() && inputs.steps == 'kernel' && steps.kernel.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-ipados27-kernel
+          path: |
+            UniXNU/out/liuqin/*/*/kernel/kernel.macho
+            UniXNU/out/liuqin/*/*/kernel/*.json
           if-no-files-found: error
           retention-days: 7
 
