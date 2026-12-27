@@ -533,6 +533,13 @@ extern "C" __attribute__((weak, visibility("hidden"))) uint32_t native_gpu_trace
 extern "C" __attribute__((weak, visibility("hidden"))) int boot_kthread_report_nth(const char *, unsigned, char *, unsigned, char *, unsigned) {return -1;}
 extern "C" __attribute__((weak, visibility("hidden"))) volatile uint32_t native_adreno_method_stats[20][4] = {};
 extern "C" __attribute__((weak, visibility("hidden"))) volatile uint32_t native_keyboard_lid_closed = 0;
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_gpu_note_display_wait(void) {}
+// Optional planar-IOSurface bindings and framebuffer backlight hooks default to inert values.
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_stride(OSObject *, uint32_t) {return 0;}
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_width(OSObject *, uint32_t) {return 0;}
+extern "C" __attribute__((weak, visibility("hidden"))) IOReturn qcom_dsi_backlight_set_level(int32_t) {return kIOReturnUnsupported;}
+extern "C" __attribute__((weak, visibility("hidden"))) IOReturn qcom_dsi_backlight_set_nits(int32_t) {return kIOReturnUnsupported;}
+extern "C" __attribute__((weak, visibility("hidden"))) IOReturn sheng_backlight_set_level(int32_t) {return kIOReturnUnsupported;}
 static IOLock *gLiuqinGccLock = nullptr, *gLiuqinSmmuLock = nullptr;
 static IOLock *liuqinGetLock(IOLock **slot) {
     IOLock *lock = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
